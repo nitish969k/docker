@@ -73,6 +73,7 @@ echo_menu() {
     echo -e "${CYAN}--- Other ---${NC}"
     echo -e "${YELLOW} 14) Configure SELinux & restart Nginx${NC}"
     echo -e "${YELLOW} 15) Update this script${NC}"
+    echo -e "${YELLOW} 16) Install as 'dhelp' command${NC}"
     echo -e "${BLUE}  0) Exit${NC}"
     echo -e "${BOLD}${CYAN}====================================${NC}"
     echo -ne "${CYAN}Enter your choice: ${NC}"
@@ -213,6 +214,31 @@ while true; do
             ;;
         15)
             update_script
+            pause
+            ;;
+        16)
+            SCRIPT_PATH=$(realpath "$0")
+            SYMLINK="/usr/local/bin/dhelp"
+            if [ -L "$SYMLINK" ]; then
+                echo -e "${CYAN}Symlink already exists: ${SYMLINK} -> $(readlink "$SYMLINK")${NC}"
+                echo -ne "${YELLOW}Overwrite it? [y/N]: ${NC}"
+                read -r answer
+                if [[ ! "$answer" =~ ^[Yy]$ ]]; then
+                    echo -e "${CYAN}Cancelled.${NC}"
+                    pause
+                    continue
+                fi
+            fi
+            if ln -sf "$SCRIPT_PATH" "$SYMLINK" 2>/dev/null; then
+                echo -e "${GREEN}Symlink created: you can now run 'dhelp' from anywhere.${NC}"
+            else
+                echo -e "${YELLOW}Permission denied. Retrying with sudo...${NC}"
+                if sudo ln -sf "$SCRIPT_PATH" "$SYMLINK"; then
+                    echo -e "${GREEN}Symlink created: you can now run 'dhelp' from anywhere.${NC}"
+                else
+                    echo -e "${RED}Failed to create symlink. Try running the script with sudo.${NC}"
+                fi
+            fi
             pause
             ;;
         0)
