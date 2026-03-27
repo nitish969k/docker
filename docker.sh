@@ -42,8 +42,15 @@ update_script() {
         rm -f "$TEMP_SCRIPT"
     else
         echo -e "${YELLOW}Updating script...${NC}"
-        cp "$TEMP_SCRIPT" "$SCRIPT_PATH"
-        chmod +x "$SCRIPT_PATH"
+        if cp "$TEMP_SCRIPT" "$SCRIPT_PATH" 2>/dev/null; then
+            chmod +x "$SCRIPT_PATH"
+        elif sudo cp "$TEMP_SCRIPT" "$SCRIPT_PATH"; then
+            sudo chmod +x "$SCRIPT_PATH"
+        else
+            echo -e "${RED}Failed to write update. Try running the script with sudo.${NC}"
+            rm -f "$TEMP_SCRIPT"
+            return 1
+        fi
         rm -f "$TEMP_SCRIPT"
         echo -e "${GREEN}Script updated successfully. Restarting...${NC}"
         exec "$SCRIPT_PATH"
