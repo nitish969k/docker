@@ -1,23 +1,39 @@
 #!/bin/bash
 
-# Clear screen before starting
-clear
-
 # Define colors
-RED='\e[31m'
-GREEN='\e[32m'
-YELLOW='\e[33m'
-BLUE='\e[34m'
-CYAN='\e[36m'
-NC='\e[0m' # No Color
+RED='\033[31m'
+GREEN='\033[32m'
+YELLOW='\033[33m'
+BLUE='\033[34m'
+CYAN='\033[36m'
+BOLD='\033[1m'
+NC='\033[0m' # No Color
+
+# Prompt user to confirm destructive actions
+confirm() {
+    echo -ne "${RED}${BOLD}Are you sure? This cannot be undone. [y/N]: ${NC}"
+    read -r answer
+    [[ "$answer" =~ ^[Yy]$ ]]
+}
+
+# Pause before returning to menu
+pause() {
+    echo -ne "\n${CYAN}Press Enter to continue...${NC}"
+    read -r _
+}
 
 # Function to update script
 update_script() {
     echo -e "${YELLOW}Checking for script updates...${NC}"
     SCRIPT_PATH=$(realpath "$0")
-    TEMP_SCRIPT="/tmp/docker_update.sh"
+    TEMP_SCRIPT="/tmp/docker_update_$$.sh"
 
-    curl -sL "https://raw.githubusercontent.com/nitish969k/docker/main/docker.sh" -o "$TEMP_SCRIPT"
+    if ! curl -sL "https://raw.githubusercontent.com/nitish969k/docker/main/docker.sh" -o "$TEMP_SCRIPT"; then
+        echo -e "${RED}Failed to download update. Check your internet connection.${NC}"
+        rm -f "$TEMP_SCRIPT"
+        return 1
+    fi
+
     REMOTE_HASH=$(sha256sum "$TEMP_SCRIPT" | awk '{print $1}')
     LOCAL_HASH=$(sha256sum "$SCRIPT_PATH" | awk '{print $1}')
 
@@ -26,8 +42,9 @@ update_script() {
         rm -f "$TEMP_SCRIPT"
     else
         echo -e "${YELLOW}Updating script...${NC}"
-        mv "$TEMP_SCRIPT" "$SCRIPT_PATH"
+        cp "$TEMP_SCRIPT" "$SCRIPT_PATH"
         chmod +x "$SCRIPT_PATH"
+        rm -f "$TEMP_SCRIPT"
         echo -e "${GREEN}Script updated successfully. Restarting...${NC}"
         exec "$SCRIPT_PATH"
     fi
@@ -35,126 +52,176 @@ update_script() {
 
 # Function to show menu
 echo_menu() {
-    echo -e "${CYAN}Select an option:${NC}"
-    echo -e "${GREEN}1) List all running containers${NC}"
-    echo -e "${GREEN}2) List all stopped containers${NC}"
-    echo -e "${GREEN}3) List all Docker volumes${NC}"
-    echo -e "${GREEN}4) Show disk usage by containers, volumes, and images${NC}"
-    echo -e "${GREEN}5) Show disk usage by container name${NC}"
-    echo -e "${YELLOW}6) Start all containers${NC}"
-    echo -e "${YELLOW}7) Stop all running containers${NC}"
-    echo -e "${YELLOW}8) Restart all running containers${NC}"
-    echo -e "${RED}9) Remove all stopped containers${NC}"
-    echo -e "${RED}10) Remove all unused Docker volumes${NC}"
-    echo -e "${RED}11) Clean unused Docker images${NC}"
-    echo -e "${RED}12) Prune entire Docker system${NC}"
-    echo -e "${RED}13) Clear Docker build cache${NC}"
-    echo -e "${YELLOW}14) Configure SELinux & restart Nginx${NC}"
-    echo -e "${YELLOW}15) Update this script${NC}"
-    echo -e "${BLUE}0) Exit${NC}"
+    clear
+    echo -e "${BOLD}${CYAN}========== Docker Manager ==========${NC}"
+    echo -e "${CYAN}--- Info ---${NC}"
+    echo -e "${GREEN}  1) List all running containers${NC}"
+    echo -e "${GREEN}  2) List all stopped containers${NC}"
+    echo -e "${GREEN}  3) List all Docker volumes${NC}"
+    echo -e "${GREEN}  4) Show overall disk usage${NC}"
+    echo -e "${GREEN}  5) Show disk usage by container name${NC}"
+    echo -e "${CYAN}--- Control ---${NC}"
+    echo -e "${YELLOW}  6) Start all containers${NC}"
+    echo -e "${YELLOW}  7) Stop all running containers${NC}"
+    echo -e "${YELLOW}  8) Restart all running containers${NC}"
+    echo -e "${CYAN}--- Cleanup ---${NC}"
+    echo -e "${RED}  9) Remove all stopped containers${NC}"
+    echo -e "${RED} 10) Remove all unused volumes${NC}"
+    echo -e "${RED} 11) Remove all unused images${NC}"
+    echo -e "${RED} 12) Prune entire Docker system${NC}"
+    echo -e "${RED} 13) Clear Docker build cache${NC}"
+    echo -e "${CYAN}--- Other ---${NC}"
+    echo -e "${YELLOW} 14) Configure SELinux & restart Nginx${NC}"
+    echo -e "${YELLOW} 15) Update this script${NC}"
+    echo -e "${BLUE}  0) Exit${NC}"
+    echo -e "${BOLD}${CYAN}====================================${NC}"
     echo -ne "${CYAN}Enter your choice: ${NC}"
 }
 
 while true; do
     echo_menu
-    read choice
+    read -r choice
+    echo ""
     case "$choice" in
         1)
-            echo -e "${GREEN}Listing all running Docker containers...${NC}"
+            echo -e "${GREEN}Running containers:${NC}"
             docker ps
+            pause
             ;;
         2)
-            echo -e "${GREEN}Listing all stopped Docker containers...${NC}"
+            echo -e "${GREEN}Stopped containers:${NC}"
             docker ps -a --filter "status=exited"
+            pause
             ;;
         3)
-            echo -e "${GREEN}Listing all Docker volumes...${NC}"
+            echo -e "${GREEN}Docker volumes:${NC}"
             docker volume ls
+            pause
             ;;
         4)
-            echo -e "${GREEN}Showing disk usage by containers, volumes, and images...${NC}"
+            echo -e "${GREEN}Docker disk usage:${NC}"
             docker system df
+            pause
             ;;
         5)
-            echo -e "${GREEN}Showing disk usage by container name...${NC}"
+            echo -e "${GREEN}Disk usage by container:${NC}"
             docker ps --format "table {{.Names}}\t{{.Size}}"
+            pause
             ;;
         6)
-            if [ -n "$(docker ps -aq)" ]; then
-                echo -e "${YELLOW}Starting all Docker containers...${NC}"
-                docker start $(docker ps -aq)
+            STOPPED=$(docker ps -aq --filter "status=exited")
+            if [ -n "$STOPPED" ]; then
+                echo -e "${YELLOW}Starting all stopped containers...${NC}"
+                docker start $STOPPED
             else
-                echo -e "${CYAN}No containers to start.${NC}"
+                echo -e "${CYAN}No stopped containers to start.${NC}"
             fi
+            pause
             ;;
         7)
             if [ -n "$(docker ps -q)" ]; then
-                echo -e "${YELLOW}Stopping all Docker containers...${NC}"
+                echo -e "${YELLOW}Stopping all running containers...${NC}"
                 docker stop $(docker ps -q)
             else
                 echo -e "${CYAN}No running containers to stop.${NC}"
             fi
+            pause
             ;;
         8)
             if [ -n "$(docker ps -q)" ]; then
-                echo -e "${YELLOW}Restarting all Docker containers...${NC}"
+                echo -e "${YELLOW}Restarting all running containers...${NC}"
                 docker restart $(docker ps -q)
             else
                 echo -e "${CYAN}No running containers to restart.${NC}"
             fi
+            pause
             ;;
         9)
-            if [ -n "$(docker ps -aq)" ]; then
-                echo -e "${RED}Removing all stopped containers...${NC}"
-                docker system prune -af
+            STOPPED=$(docker ps -aq --filter "status=exited")
+            if [ -n "$STOPPED" ]; then
+                echo -e "${RED}This will remove all stopped containers.${NC}"
+                if confirm; then
+                    docker container prune -f
+                    echo -e "${GREEN}Stopped containers removed.${NC}"
+                else
+                    echo -e "${CYAN}Cancelled.${NC}"
+                fi
             else
                 echo -e "${CYAN}No stopped containers to remove.${NC}"
             fi
+            pause
             ;;
         10)
-            if [ -n "$(docker volume ls -q)" ]; then
-                echo -e "${RED}Removing all unused Docker volumes...${NC}"
-                docker volume prune -f
+            if [ -n "$(docker volume ls -q --filter dangling=true)" ]; then
+                echo -e "${RED}This will remove all unused volumes.${NC}"
+                if confirm; then
+                    docker volume prune -f
+                    echo -e "${GREEN}Unused volumes removed.${NC}"
+                else
+                    echo -e "${CYAN}Cancelled.${NC}"
+                fi
             else
                 echo -e "${CYAN}No unused volumes to remove.${NC}"
             fi
+            pause
             ;;
         11)
-            if [ -n "$(docker images -q -f "dangling=true")" ]; then
-                echo -e "${RED}Removing unused Docker images...${NC}"
-                docker image prune -af
+            if [ -n "$(docker images -q)" ]; then
+                echo -e "${RED}This will remove all unused images.${NC}"
+                if confirm; then
+                    docker image prune -af
+                    echo -e "${GREEN}Unused images removed.${NC}"
+                else
+                    echo -e "${CYAN}Cancelled.${NC}"
+                fi
             else
-                echo -e "${CYAN}No unused images to remove.${NC}"
+                echo -e "${CYAN}No images to remove.${NC}"
             fi
+            pause
             ;;
         12)
-            echo -e "${RED}Pruning entire Docker system (containers, networks, images, build cache)...${NC}"
-            docker system prune -af
+            echo -e "${RED}This will remove all stopped containers, unused networks, images, and build cache.${NC}"
+            if confirm; then
+                docker system prune -af --volumes
+                echo -e "${GREEN}Docker system pruned.${NC}"
+            else
+                echo -e "${CYAN}Cancelled.${NC}"
+            fi
+            pause
             ;;
         13)
-            echo -e "${RED}Clearing Docker build cache...${NC}"
-            docker builder prune -af
+            echo -e "${RED}This will clear all Docker build cache.${NC}"
+            if confirm; then
+                docker builder prune -af
+                echo -e "${GREEN}Build cache cleared.${NC}"
+            else
+                echo -e "${CYAN}Cancelled.${NC}"
+            fi
+            pause
             ;;
         14)
-            echo -e "${YELLOW}Checking current SELinux status...${NC}"
+            echo -e "${YELLOW}Current SELinux status:${NC}"
             sestatus
             echo -e "${YELLOW}Setting SELinux to permissive mode...${NC}"
             setenforce 0
-            echo -e "${YELLOW}Confirming updated SELinux status...${NC}"
+            echo -e "${YELLOW}Updated SELinux status:${NC}"
             sestatus
-            echo -e "${YELLOW}Restarting Nginx service...${NC}"
+            echo -e "${YELLOW}Restarting Nginx...${NC}"
             systemctl restart nginx
+            echo -e "${GREEN}Done.${NC}"
+            pause
             ;;
         15)
             update_script
+            pause
             ;;
         0)
-            echo -e "${BLUE}Exiting...${NC}"
+            echo -e "${BLUE}Exiting.${NC}"
             exit 0
             ;;
         *)
             echo -e "${RED}Invalid option. Please try again.${NC}"
+            pause
             ;;
     esac
-    echo ""
 done
