@@ -218,7 +218,7 @@ while true; do
             ;;
         16)
             SCRIPT_PATH=$(realpath "$0")
-            SYMLINK="/usr/local/bin/dhelp"
+            SYMLINK="/usr/bin/dhelp"
             if [ -L "$SYMLINK" ]; then
                 echo -e "${CYAN}Symlink already exists: ${SYMLINK} -> $(readlink "$SYMLINK")${NC}"
                 echo -ne "${YELLOW}Overwrite it? [y/N]: ${NC}"
