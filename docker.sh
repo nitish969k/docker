@@ -119,38 +119,127 @@ update_script() {
     fi
 }
 
+# ---------- Menu layout ----------
+# Entries: "h|<color>|<TITLE>" = section header, "<n>|<label>" = option, "" = spacer.
+# The left column is shown first, then the right one (or below it on narrow terminals).
+MENU_LEFT=(
+    "h|$GREEN|INFO"
+    "1|Running containers"
+    "2|Stopped containers"
+    "3|Volumes"
+    "4|Disk usage overview"
+    "5|Disk usage by container"
+    "6|Full storage stats"
+    "7|Log file size by container"
+    ""
+    "h|$YELLOW|CONTROL"
+    "8|Start all containers"
+    "9|Stop all containers"
+    "10|Restart all containers"
+)
+MENU_RIGHT=(
+    "h|$BLUE|CONTAINER"
+    "11|Follow container logs"
+    "12|Shell into container"
+    ""
+    "h|$RED|CLEANUP"
+    "13|Remove stopped containers"
+    "14|Remove unused volumes"
+    "15|Remove unused images"
+    "16|Prune entire system"
+    "17|Clear build cache"
+    ""
+    "h|$CYAN|OTHER"
+    "18|SELinux & restart Nginx"
+    "19|Update this script"
+    "20|Install 'dhelp' command"
+)
+COL_W=37   # visible width of one column
+COL_GAP=3
+
+# Print N copies of a (possibly multi-byte) character
+repeat_char() {
+    local out="" n
+    for ((n = 0; n < $2; n++)); do out+="$1"; done
+    printf '%s' "$out"
+}
+
+# Format menu entries into COL_LINES, each exactly COL_W visible characters wide
+build_column() {
+    local entry color="$NC" num label title
+    COL_LINES=()
+    for entry in "$@"; do
+        if [ -z "$entry" ]; then
+            COL_LINES+=("$(printf '%*s' "$COL_W" '')")
+        elif [[ "$entry" == h\|* ]]; then
+            color="${entry#h|}"; title="${color#*|}"; color="${color%%|*}"
+            COL_LINES+=("${BOLD}${color}${title}${NC} ${color}$(repeat_char '─' $((COL_W - ${#title} - 1)))${NC}")
+        else
+            num="${entry%%|*}"; label="${entry#*|}"
+            COL_LINES+=("${color}$(printf '%4s' "$num")${NC}  $(printf '%-*s' $((COL_W - 6)) "$label")")
+        fi
+    done
+}
+
+# Status: Docker version, container counts, disk space (pass "narrow" to split it over two lines)
+status_line() {
+    local info version running stopped dir usage
+    if ! info=$(docker info --format '{{.ServerVersion}} {{.ContainersRunning}} {{.ContainersStopped}}' 2>/dev/null); then
+        echo -e " ${RED}${BOLD}● Docker daemon not reachable${NC}"
+        return
+    fi
+    read -r version running stopped <<< "$info"
+    dir=/var/lib/docker; [ -d "$dir" ] || dir=/
+    usage=$(df -P -h "$dir" 2>/dev/null | awk 'NR==2 {print $5, $4}')
+    local pct="${usage%% *}" free="${usage#* }" dcolor="$GREEN"
+    pct="${pct%\%}"
+    if [[ "$pct" =~ ^[0-9]+$ ]]; then
+        [ "$pct" -ge 75 ] && dcolor="$YELLOW"
+        [ "$pct" -ge 90 ] && dcolor="$RED"
+    fi
+    local sep="   "
+    [ "$1" = "narrow" ] && sep="\n "
+    echo -e " Docker ${BOLD}${version}${NC}   ${GREEN}● ${running} running${NC}   ${YELLOW}○ ${stopped} stopped${NC}${sep}Disk ${dcolor}${pct}% used${NC} (${free} free)"
+}
+
 # Function to show menu
 echo_menu() {
+    local cols width left right i n rows host title_pad
+    cols=$(tput cols 2>/dev/null || echo 80)
+    if [ "$cols" -ge $((COL_W * 2 + COL_GAP + 2)) ]; then
+        width=$((COL_W * 2 + COL_GAP))
+    else
+        width=$COL_W
+    fi
+
     clear
-    echo -e "${BOLD}${CYAN}========== Docker Manager ==========${NC}"
-    echo -e "${CYAN}--- Info ---${NC}"
-    echo -e "${GREEN}  1) List all running containers${NC}"
-    echo -e "${GREEN}  2) List all stopped containers${NC}"
-    echo -e "${GREEN}  3) List all Docker volumes${NC}"
-    echo -e "${GREEN}  4) Show overall disk usage${NC}"
-    echo -e "${GREEN}  5) Show disk usage by container name${NC}"
-    echo -e "${GREEN}  6) Show full storage stats (images/volumes/cache)${NC}"
-    echo -e "${GREEN}  7) Show log file size by container${NC}"
-    echo -e "${CYAN}--- Control ---${NC}"
-    echo -e "${YELLOW}  8) Start all containers${NC}"
-    echo -e "${YELLOW}  9) Stop all running containers${NC}"
-    echo -e "${YELLOW} 10) Restart all running containers${NC}"
-    echo -e "${CYAN}--- Container ---${NC}"
-    echo -e "${YELLOW} 11) Follow a container's logs${NC}"
-    echo -e "${YELLOW} 12) Open a shell in a container${NC}"
-    echo -e "${CYAN}--- Cleanup ---${NC}"
-    echo -e "${RED} 13) Remove all stopped containers${NC}"
-    echo -e "${RED} 14) Remove all unused volumes${NC}"
-    echo -e "${RED} 15) Remove all unused images${NC}"
-    echo -e "${RED} 16) Prune entire Docker system${NC}"
-    echo -e "${RED} 17) Clear Docker build cache${NC}"
-    echo -e "${CYAN}--- Other ---${NC}"
-    echo -e "${YELLOW} 18) Configure SELinux & restart Nginx${NC}"
-    echo -e "${YELLOW} 19) Update this script${NC}"
-    echo -e "${YELLOW} 20) Install as 'dhelp' command${NC}"
-    echo -e "${BLUE}  0) Exit${NC}"
-    echo -e "${BOLD}${CYAN}====================================${NC}"
-    echo -ne "${CYAN}Enter your choice: ${NC}"
+    host=$(hostname -s 2>/dev/null || hostname)
+    title_pad=$((width - 14 - ${#host} - 6))
+    [ "$title_pad" -lt 1 ] && title_pad=1
+    echo -e " ${CYAN}$(repeat_char '━' "$width")${NC}"
+    echo -e " ${BOLD}${CYAN}DOCKER MANAGER${NC}$(printf '%*s' "$title_pad" '')host: ${BOLD}${host}${NC}"
+    echo -e " ${CYAN}$(repeat_char '━' "$width")${NC}"
+    if [ "$width" -gt "$COL_W" ]; then status_line; else status_line narrow; fi
+    echo ""
+
+    build_column "${MENU_LEFT[@]}";  left=("${COL_LINES[@]}")
+    build_column "${MENU_RIGHT[@]}"; right=("${COL_LINES[@]}")
+
+    if [ "$width" -gt "$COL_W" ]; then
+        rows=${#left[@]}; [ "${#right[@]}" -gt "$rows" ] && rows=${#right[@]}
+        for ((i = 0; i < rows; i++)); do
+            echo -e " ${left[$i]:-$(printf '%*s' "$COL_W" '')}$(printf '%*s' "$COL_GAP" '')${right[$i]}"
+        done
+    else
+        for i in "${left[@]}" "" "${right[@]}"; do echo -e " $i"; done
+    fi
+
+    echo ""
+    echo -e " ${CYAN}$(repeat_char '─' "$width")${NC}"
+    echo -e " ${BLUE}   0${NC}  Exit"
+    echo ""
+    n=$(printf '%s\n' "${MENU_LEFT[@]}" "${MENU_RIGHT[@]}" | grep -oE '^[0-9]+' | sort -n | tail -1)
+    echo -ne " ${BOLD}Choose an option [0-${n}]: ${NC}"
 }
 
 if ! command -v docker >/dev/null 2>&1; then
