@@ -40,6 +40,40 @@ as_root() {
     fi
 }
 
+# Let the user pick a container from a numbered list.
+# Usage: pick_container [all]   ("all" includes stopped containers)
+# On success sets PICKED to the container name and returns 0; returns 1 if cancelled or none.
+pick_container() {
+    local ps_args=() names=() line i=0 sel
+    PICKED=""
+    [ "$1" = "all" ] && ps_args=(-a)
+
+    while IFS= read -r line; do
+        names+=("${line%%$'\t'*}")
+        i=$((i + 1))
+        printf "  ${GREEN}%3d)${NC} %s\n" "$i" "${line//$'\t'/  |  }"
+    done < <(docker ps "${ps_args[@]}" --format '{{.Names}}\t{{.Status}}\t{{.Image}}')
+
+    if [ "$i" -eq 0 ]; then
+        if [ "$1" = "all" ]; then
+            echo -e "${CYAN}No containers found.${NC}"
+        else
+            echo -e "${CYAN}No running containers.${NC}"
+        fi
+        return 1
+    fi
+
+    echo -ne "\n${CYAN}Select a container [1-${i}, Enter to cancel]: ${NC}"
+    read -r sel
+    if [[ "$sel" =~ ^[0-9]+$ ]] && [ "$sel" -ge 1 ] && [ "$sel" -le "$i" ]; then
+        PICKED="${names[$((sel - 1))]}"
+        return 0
+    fi
+    [ -n "$sel" ] && echo -e "${RED}Invalid selection.${NC}"
+    echo -e "${CYAN}Cancelled.${NC}"
+    return 1
+}
+
 # Function to update script
 update_script() {
     echo -e "${YELLOW}Checking for script updates...${NC}"
@@ -101,16 +135,19 @@ echo_menu() {
     echo -e "${YELLOW}  8) Start all containers${NC}"
     echo -e "${YELLOW}  9) Stop all running containers${NC}"
     echo -e "${YELLOW} 10) Restart all running containers${NC}"
+    echo -e "${CYAN}--- Container ---${NC}"
+    echo -e "${YELLOW} 11) Follow a container's logs${NC}"
+    echo -e "${YELLOW} 12) Open a shell in a container${NC}"
     echo -e "${CYAN}--- Cleanup ---${NC}"
-    echo -e "${RED} 11) Remove all stopped containers${NC}"
-    echo -e "${RED} 12) Remove all unused volumes${NC}"
-    echo -e "${RED} 13) Remove all unused images${NC}"
-    echo -e "${RED} 14) Prune entire Docker system${NC}"
-    echo -e "${RED} 15) Clear Docker build cache${NC}"
+    echo -e "${RED} 13) Remove all stopped containers${NC}"
+    echo -e "${RED} 14) Remove all unused volumes${NC}"
+    echo -e "${RED} 15) Remove all unused images${NC}"
+    echo -e "${RED} 16) Prune entire Docker system${NC}"
+    echo -e "${RED} 17) Clear Docker build cache${NC}"
     echo -e "${CYAN}--- Other ---${NC}"
-    echo -e "${YELLOW} 16) Configure SELinux & restart Nginx${NC}"
-    echo -e "${YELLOW} 17) Update this script${NC}"
-    echo -e "${YELLOW} 18) Install as 'dhelp' command${NC}"
+    echo -e "${YELLOW} 18) Configure SELinux & restart Nginx${NC}"
+    echo -e "${YELLOW} 19) Update this script${NC}"
+    echo -e "${YELLOW} 20) Install as 'dhelp' command${NC}"
     echo -e "${BLUE}  0) Exit${NC}"
     echo -e "${BOLD}${CYAN}====================================${NC}"
     echo -ne "${CYAN}Enter your choice: ${NC}"
@@ -258,6 +295,29 @@ while true; do
             pause
             ;;
         11)
+            echo -e "${GREEN}Follow logs for which container?${NC}"
+            if pick_container all; then
+                echo -e "${CYAN}Showing last 100 lines of '${PICKED}' and following. Press Ctrl+C to return to the menu.${NC}\n"
+                # Ctrl+C stops 'docker logs' but not this script
+                trap ':' INT
+                docker logs -f --tail 100 "$PICKED"
+                trap - INT
+                echo ""
+            fi
+            pause
+            ;;
+        12)
+            echo -e "${GREEN}Open a shell in which container?${NC}"
+            if pick_container; then
+                echo -e "${CYAN}Opening a shell in '${PICKED}'. Type 'exit' to return to the menu.${NC}\n"
+                # Use bash if the container has it, otherwise sh
+                if ! docker exec -it "$PICKED" sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'; then
+                    echo -e "\n${RED}Could not open a shell (the container may have no shell, e.g. a distroless image).${NC}"
+                fi
+            fi
+            pause
+            ;;
+        13)
             STOPPED=$(docker ps -aq --filter "status=exited")
             if [ -n "$STOPPED" ]; then
                 echo -e "${RED}This will remove all stopped containers.${NC}"
@@ -272,7 +332,7 @@ while true; do
             fi
             pause
             ;;
-        12)
+        14)
             if [ -n "$(docker volume ls -q --filter dangling=true)" ]; then
                 echo -e "${RED}This will remove all unused volumes.${NC}"
                 if confirm; then
@@ -286,7 +346,7 @@ while true; do
             fi
             pause
             ;;
-        13)
+        15)
             if [ -n "$(docker images -q)" ]; then
                 echo -e "${RED}This will remove all unused images.${NC}"
                 if confirm; then
@@ -300,9 +360,9 @@ while true; do
             fi
             pause
             ;;
-        14)
+        16)
             echo -e "${RED}This will remove all stopped containers, unused networks, unused images, and build cache.${NC}"
-            echo -e "${CYAN}Volumes are kept. Use option 12 to remove unused volumes.${NC}"
+            echo -e "${CYAN}Volumes are kept. Use option 14 to remove unused volumes.${NC}"
             if confirm; then
                 docker system prune -af
                 echo -e "${GREEN}Docker system pruned.${NC}"
@@ -311,7 +371,7 @@ while true; do
             fi
             pause
             ;;
-        15)
+        17)
             echo -e "${RED}This will clear all Docker build cache.${NC}"
             if confirm; then
                 docker builder prune -af
@@ -321,7 +381,7 @@ while true; do
             fi
             pause
             ;;
-        16)
+        18)
             if ! command -v sestatus >/dev/null 2>&1 || ! command -v setenforce >/dev/null 2>&1; then
                 echo -e "${RED}SELinux tools not found on this system.${NC}"
                 pause
@@ -352,11 +412,11 @@ while true; do
             fi
             pause
             ;;
-        17)
+        19)
             update_script
             pause
             ;;
-        18)
+        20)
             SCRIPT_PATH=$(realpath "$0")
             SYMLINK="/usr/bin/dhelp"
             if [ -L "$SYMLINK" ] || [ -e "$SYMLINK" ]; then
