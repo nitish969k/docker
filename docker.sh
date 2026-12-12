@@ -22,20 +22,48 @@ pause() {
     read -r _
 }
 
+# Portable SHA-256 (Linux: sha256sum, macOS: shasum)
+file_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+# Run a command as root, using sudo only when needed
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
 # Function to update script
 update_script() {
     echo -e "${YELLOW}Checking for script updates...${NC}"
     SCRIPT_PATH=$(realpath "$0")
-    TEMP_SCRIPT="/tmp/docker_update_$$.sh"
+    if ! TEMP_SCRIPT=$(mktemp); then
+        echo -e "${RED}Failed to create a temporary file.${NC}"
+        return 1
+    fi
 
-    if ! curl -sL "https://raw.githubusercontent.com/nitish969k/docker/main/docker.sh" -o "$TEMP_SCRIPT"; then
+    if ! curl -fsSL "https://raw.githubusercontent.com/nitish969k/docker/main/docker.sh" -o "$TEMP_SCRIPT"; then
         echo -e "${RED}Failed to download update. Check your internet connection.${NC}"
         rm -f "$TEMP_SCRIPT"
         return 1
     fi
 
-    REMOTE_HASH=$(sha256sum "$TEMP_SCRIPT" | awk '{print $1}')
-    LOCAL_HASH=$(sha256sum "$SCRIPT_PATH" | awk '{print $1}')
+    # Refuse to install anything that is empty or not a valid bash script
+    if [ ! -s "$TEMP_SCRIPT" ] || ! head -n 1 "$TEMP_SCRIPT" | grep -q '^#!.*bash' || ! bash -n "$TEMP_SCRIPT" 2>/dev/null; then
+        echo -e "${RED}Downloaded file is not a valid script. Update aborted.${NC}"
+        rm -f "$TEMP_SCRIPT"
+        return 1
+    fi
+
+    REMOTE_HASH=$(file_hash "$TEMP_SCRIPT")
+    LOCAL_HASH=$(file_hash "$SCRIPT_PATH")
 
     if [ "$LOCAL_HASH" == "$REMOTE_HASH" ]; then
         echo -e "${GREEN}Script is already up to date.${NC}"
@@ -68,6 +96,7 @@ echo_menu() {
     echo -e "${GREEN}  4) Show overall disk usage${NC}"
     echo -e "${GREEN}  5) Show disk usage by container name${NC}"
     echo -e "${GREEN}  6) Show full storage stats (images/volumes/cache)${NC}"
+    echo -e "${GREEN} 18) Show log file size by container${NC}"
     echo -e "${CYAN}--- Control ---${NC}"
     echo -e "${YELLOW}  7) Start all containers${NC}"
     echo -e "${YELLOW}  8) Stop all running containers${NC}"
@@ -86,6 +115,16 @@ echo_menu() {
     echo -e "${BOLD}${CYAN}====================================${NC}"
     echo -ne "${CYAN}Enter your choice: ${NC}"
 }
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo -e "${RED}Docker is not installed or not in PATH.${NC}"
+    exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+    echo -e "${YELLOW}Warning: cannot reach the Docker daemon (is it running, and do you have permission?).${NC}"
+    echo -e "${YELLOW}Most options will fail until this is fixed.${NC}"
+    pause
+fi
 
 while true; do
     echo_menu
@@ -121,9 +160,11 @@ while true; do
             echo -e "${BOLD}${CYAN}========== Storage Stats ==========${NC}\n"
 
             echo -e "${BOLD}${CYAN}-- Images --${NC}"
-            TOTAL_IMAGES=$(docker images --format '{{.ID}}' | wc -l | tr -d ' ')
-            DANGLING_IMAGES=$(docker images -f "dangling=true" --format '{{.ID}}' | wc -l | tr -d ' ')
-            USED_IMAGES=$(docker ps -a --format '{{.Image}}' | sort -u | wc -l | tr -d ' ')
+            ALL_IMAGE_IDS=$(docker images -q --no-trunc | sort -u)
+            USED_IMAGE_IDS=$(docker ps -aq | xargs docker inspect --format '{{.Image}}' 2>/dev/null | sort -u)
+            TOTAL_IMAGES=$(printf '%s\n' "$ALL_IMAGE_IDS" | grep -c .)
+            DANGLING_IMAGES=$(docker images -q --no-trunc -f "dangling=true" | sort -u | grep -c .)
+            USED_IMAGES=$(comm -12 <(printf '%s\n' "$ALL_IMAGE_IDS") <(printf '%s\n' "$USED_IMAGE_IDS") | grep -c .)
             UNUSED_IMAGES=$((TOTAL_IMAGES - USED_IMAGES))
             echo -e "  Total images  : ${GREEN}${TOTAL_IMAGES}${NC}"
             echo -e "  Used          : ${GREEN}${USED_IMAGES}${NC}"
@@ -157,8 +198,39 @@ while true; do
             echo -e "\n${BOLD}${CYAN}====================================${NC}"
             pause
             ;;
+        18)
+            CONTAINER_IDS=$(docker ps -aq)
+            if [ -z "$CONTAINER_IDS" ]; then
+                echo -e "${CYAN}No containers found.${NC}"
+                pause
+                continue
+            fi
+            echo -e "${GREEN}Log file size by container (smallest to largest):${NC}"
+            # Log files live under /var/lib/docker, which is usually root-only
+            if ! as_root true; then
+                echo -e "${RED}Root access is needed to read container log files.${NC}"
+                pause
+                continue
+            fi
+            LOG_SIZES=$(
+                for id in $CONTAINER_IDS; do
+                    name=$(docker inspect --format '{{.Name}}' "$id" | sed 's/^\///')
+                    path=$(docker inspect --format '{{.LogPath}}' "$id")
+                    if [ -n "$path" ] && as_root test -f "$path"; then
+                        size=$(as_root du -sh "$path" | awk '{print $1}')
+                        printf '%s\t%s\n' "$size" "$name"
+                    fi
+                done | sort -h
+            )
+            if [ -n "$LOG_SIZES" ]; then
+                printf 'SIZE\tCONTAINER\n%s\n' "$LOG_SIZES"
+            else
+                echo -e "${CYAN}No log files found (containers may use a non-file log driver, or Docker runs in a VM).${NC}"
+            fi
+            pause
+            ;;
         7)
-            STOPPED=$(docker ps -aq --filter "status=exited")
+            STOPPED=$(docker ps -aq --filter "status=exited" --filter "status=created")
             if [ -n "$STOPPED" ]; then
                 echo -e "${YELLOW}Starting all stopped containers...${NC}"
                 docker start $STOPPED
@@ -229,9 +301,10 @@ while true; do
             pause
             ;;
         13)
-            echo -e "${RED}This will remove all stopped containers, unused networks, images, and build cache.${NC}"
+            echo -e "${RED}This will remove all stopped containers, unused networks, unused images, and build cache.${NC}"
+            echo -e "${CYAN}Volumes are kept. Use option 11 to remove unused volumes.${NC}"
             if confirm; then
-                docker system prune -af --volumes
+                docker system prune -af
                 echo -e "${GREEN}Docker system pruned.${NC}"
             else
                 echo -e "${CYAN}Cancelled.${NC}"
@@ -249,15 +322,34 @@ while true; do
             pause
             ;;
         15)
+            if ! command -v sestatus >/dev/null 2>&1 || ! command -v setenforce >/dev/null 2>&1; then
+                echo -e "${RED}SELinux tools not found on this system.${NC}"
+                pause
+                continue
+            fi
             echo -e "${YELLOW}Current SELinux status:${NC}"
             sestatus
+            echo -e "${RED}This sets SELinux to permissive mode (policy is no longer enforced) and restarts Nginx.${NC}"
+            echo -e "${CYAN}The change lasts until the next reboot.${NC}"
+            if ! confirm; then
+                echo -e "${CYAN}Cancelled.${NC}"
+                pause
+                continue
+            fi
             echo -e "${YELLOW}Setting SELinux to permissive mode...${NC}"
-            setenforce 0
+            if ! as_root setenforce 0; then
+                echo -e "${RED}Failed to change SELinux mode.${NC}"
+                pause
+                continue
+            fi
             echo -e "${YELLOW}Updated SELinux status:${NC}"
             sestatus
             echo -e "${YELLOW}Restarting Nginx...${NC}"
-            systemctl restart nginx
-            echo -e "${GREEN}Done.${NC}"
+            if as_root systemctl restart nginx; then
+                echo -e "${GREEN}Done.${NC}"
+            else
+                echo -e "${RED}Failed to restart Nginx.${NC}"
+            fi
             pause
             ;;
         16)
@@ -267,8 +359,12 @@ while true; do
         17)
             SCRIPT_PATH=$(realpath "$0")
             SYMLINK="/usr/bin/dhelp"
-            if [ -L "$SYMLINK" ]; then
-                echo -e "${CYAN}Symlink already exists: ${SYMLINK} -> $(readlink "$SYMLINK")${NC}"
+            if [ -L "$SYMLINK" ] || [ -e "$SYMLINK" ]; then
+                if [ -L "$SYMLINK" ]; then
+                    echo -e "${CYAN}Symlink already exists: ${SYMLINK} -> $(readlink "$SYMLINK")${NC}"
+                else
+                    echo -e "${RED}${SYMLINK} already exists and is not a symlink (it may belong to another program).${NC}"
+                fi
                 echo -ne "${YELLOW}Overwrite it? [y/N]: ${NC}"
                 read -r answer
                 if [[ ! "$answer" =~ ^[Yy]$ ]]; then
