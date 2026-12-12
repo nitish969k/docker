@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# Script version: keep in sync with the VERSION file in the repo
+SCRIPT_VERSION="2.0"
+REPO_RAW_URL="https://raw.githubusercontent.com/nitish969k/docker/main"
+
 # Define colors
 RED='\033[31m'
 GREEN='\033[32m'
@@ -20,15 +24,6 @@ confirm() {
 pause() {
     echo -ne "\n${CYAN}Press Enter to continue...${NC}"
     read -r _
-}
-
-# Portable SHA-256 (Linux: sha256sum, macOS: shasum)
-file_hash() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
-    else
-        shasum -a 256 "$1" | awk '{print $1}'
-    fi
 }
 
 # Run a command as root, using sudo only when needed
@@ -74,49 +69,80 @@ pick_container() {
     return 1
 }
 
-# Function to update script
+# Returns 0 if version $1 is newer than version $2 (dot-separated numbers, e.g. 2.0 vs 1.10)
+version_gt() {
+    local IFS=.
+    local -a a=($1) b=($2)
+    local i x y n=${#a[@]}
+    [ "${#b[@]}" -gt "$n" ] && n=${#b[@]}
+    for ((i = 0; i < n; i++)); do
+        x=${a[$i]:-0}; y=${b[$i]:-0}
+        ((10#$x > 10#$y)) && return 0
+        ((10#$x < 10#$y)) && return 1
+    done
+    return 1
+}
+
+# Function to update script: compares SCRIPT_VERSION with the VERSION file on GitHub
 update_script() {
     echo -e "${YELLOW}Checking for script updates...${NC}"
-    SCRIPT_PATH=$(realpath "$0")
-    if ! TEMP_SCRIPT=$(mktemp); then
+    local script_path remote_version temp_script downloaded_version
+    script_path=$(realpath "$0")
+
+    remote_version=$(curl -fsSL "$REPO_RAW_URL/VERSION" 2>/dev/null | head -n 1 | tr -d '[:space:]')
+    if [[ ! "$remote_version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        echo -e "${RED}Could not read the latest version. Check your internet connection.${NC}"
+        return 1
+    fi
+
+    echo -e "  Installed version : ${BOLD}${SCRIPT_VERSION}${NC}"
+    echo -e "  Latest version    : ${BOLD}${remote_version}${NC}"
+
+    if ! version_gt "$remote_version" "$SCRIPT_VERSION"; then
+        echo -e "${GREEN}Script is already up to date.${NC}"
+        return 0
+    fi
+
+    if ! temp_script=$(mktemp); then
         echo -e "${RED}Failed to create a temporary file.${NC}"
         return 1
     fi
 
-    if ! curl -fsSL "https://raw.githubusercontent.com/nitish969k/docker/main/docker.sh" -o "$TEMP_SCRIPT"; then
+    echo -e "${YELLOW}Downloading version ${remote_version}...${NC}"
+    if ! curl -fsSL "$REPO_RAW_URL/docker.sh" -o "$temp_script"; then
         echo -e "${RED}Failed to download update. Check your internet connection.${NC}"
-        rm -f "$TEMP_SCRIPT"
+        rm -f "$temp_script"
         return 1
     fi
 
     # Refuse to install anything that is empty or not a valid bash script
-    if [ ! -s "$TEMP_SCRIPT" ] || ! head -n 1 "$TEMP_SCRIPT" | grep -q '^#!.*bash' || ! bash -n "$TEMP_SCRIPT" 2>/dev/null; then
+    if [ ! -s "$temp_script" ] || ! head -n 1 "$temp_script" | grep -q '^#!.*bash' || ! bash -n "$temp_script" 2>/dev/null; then
         echo -e "${RED}Downloaded file is not a valid script. Update aborted.${NC}"
-        rm -f "$TEMP_SCRIPT"
+        rm -f "$temp_script"
         return 1
     fi
 
-    REMOTE_HASH=$(file_hash "$TEMP_SCRIPT")
-    LOCAL_HASH=$(file_hash "$SCRIPT_PATH")
-
-    if [ "$LOCAL_HASH" == "$REMOTE_HASH" ]; then
-        echo -e "${GREEN}Script is already up to date.${NC}"
-        rm -f "$TEMP_SCRIPT"
-    else
-        echo -e "${YELLOW}Updating script...${NC}"
-        if cp "$TEMP_SCRIPT" "$SCRIPT_PATH" 2>/dev/null; then
-            chmod +x "$SCRIPT_PATH"
-        elif sudo cp "$TEMP_SCRIPT" "$SCRIPT_PATH"; then
-            sudo chmod +x "$SCRIPT_PATH"
-        else
-            echo -e "${RED}Failed to write update. Try running the script with sudo.${NC}"
-            rm -f "$TEMP_SCRIPT"
-            return 1
-        fi
-        rm -f "$TEMP_SCRIPT"
-        echo -e "${GREEN}Script updated successfully. Restarting...${NC}"
-        exec "$SCRIPT_PATH"
+    # The downloaded script must be the version the VERSION file announced
+    downloaded_version=$(sed -n 's/^SCRIPT_VERSION="\(.*\)"$/\1/p' "$temp_script" | head -n 1)
+    if [ "$downloaded_version" != "$remote_version" ]; then
+        echo -e "${RED}Version mismatch: VERSION file says ${remote_version}, script says ${downloaded_version:-unknown}. Update aborted.${NC}"
+        rm -f "$temp_script"
+        return 1
     fi
+
+    echo -e "${YELLOW}Installing...${NC}"
+    if cp "$temp_script" "$script_path" 2>/dev/null; then
+        chmod +x "$script_path"
+    elif sudo cp "$temp_script" "$script_path"; then
+        sudo chmod +x "$script_path"
+    else
+        echo -e "${RED}Failed to write update. Try running the script with sudo.${NC}"
+        rm -f "$temp_script"
+        return 1
+    fi
+    rm -f "$temp_script"
+    echo -e "${GREEN}Updated to version ${remote_version}. Restarting...${NC}"
+    exec "$script_path"
 }
 
 # ---------- Menu layout ----------
@@ -214,10 +240,10 @@ echo_menu() {
 
     clear
     host=$(hostname -s 2>/dev/null || hostname)
-    title_pad=$((width - 14 - ${#host} - 6))
+    title_pad=$((width - 14 - 2 - ${#SCRIPT_VERSION} - ${#host} - 6))
     [ "$title_pad" -lt 1 ] && title_pad=1
     echo -e " ${CYAN}$(repeat_char '━' "$width")${NC}"
-    echo -e " ${BOLD}${CYAN}DOCKER MANAGER${NC}$(printf '%*s' "$title_pad" '')host: ${BOLD}${host}${NC}"
+    echo -e " ${BOLD}${CYAN}DOCKER MANAGER${NC} ${CYAN}v${SCRIPT_VERSION}${NC}$(printf '%*s' "$title_pad" '')host: ${BOLD}${host}${NC}"
     echo -e " ${CYAN}$(repeat_char '━' "$width")${NC}"
     if [ "$width" -gt "$COL_W" ]; then status_line; else status_line narrow; fi
     echo ""
