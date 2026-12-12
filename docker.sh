@@ -96,21 +96,21 @@ echo_menu() {
     echo -e "${GREEN}  4) Show overall disk usage${NC}"
     echo -e "${GREEN}  5) Show disk usage by container name${NC}"
     echo -e "${GREEN}  6) Show full storage stats (images/volumes/cache)${NC}"
-    echo -e "${GREEN} 18) Show log file size by container${NC}"
+    echo -e "${GREEN}  7) Show log file size by container${NC}"
     echo -e "${CYAN}--- Control ---${NC}"
-    echo -e "${YELLOW}  7) Start all containers${NC}"
-    echo -e "${YELLOW}  8) Stop all running containers${NC}"
-    echo -e "${YELLOW}  9) Restart all running containers${NC}"
+    echo -e "${YELLOW}  8) Start all containers${NC}"
+    echo -e "${YELLOW}  9) Stop all running containers${NC}"
+    echo -e "${YELLOW} 10) Restart all running containers${NC}"
     echo -e "${CYAN}--- Cleanup ---${NC}"
-    echo -e "${RED} 10) Remove all stopped containers${NC}"
-    echo -e "${RED} 11) Remove all unused volumes${NC}"
-    echo -e "${RED} 12) Remove all unused images${NC}"
-    echo -e "${RED} 13) Prune entire Docker system${NC}"
-    echo -e "${RED} 14) Clear Docker build cache${NC}"
+    echo -e "${RED} 11) Remove all stopped containers${NC}"
+    echo -e "${RED} 12) Remove all unused volumes${NC}"
+    echo -e "${RED} 13) Remove all unused images${NC}"
+    echo -e "${RED} 14) Prune entire Docker system${NC}"
+    echo -e "${RED} 15) Clear Docker build cache${NC}"
     echo -e "${CYAN}--- Other ---${NC}"
-    echo -e "${YELLOW} 15) Configure SELinux & restart Nginx${NC}"
-    echo -e "${YELLOW} 16) Update this script${NC}"
-    echo -e "${YELLOW} 17) Install as 'dhelp' command${NC}"
+    echo -e "${YELLOW} 16) Configure SELinux & restart Nginx${NC}"
+    echo -e "${YELLOW} 17) Update this script${NC}"
+    echo -e "${YELLOW} 18) Install as 'dhelp' command${NC}"
     echo -e "${BLUE}  0) Exit${NC}"
     echo -e "${BOLD}${CYAN}====================================${NC}"
     echo -ne "${CYAN}Enter your choice: ${NC}"
@@ -198,7 +198,7 @@ while true; do
             echo -e "\n${BOLD}${CYAN}====================================${NC}"
             pause
             ;;
-        18)
+        7)
             CONTAINER_IDS=$(docker ps -aq)
             if [ -z "$CONTAINER_IDS" ]; then
                 echo -e "${CYAN}No containers found.${NC}"
@@ -229,7 +229,7 @@ while true; do
             fi
             pause
             ;;
-        7)
+        8)
             STOPPED=$(docker ps -aq --filter "status=exited" --filter "status=created")
             if [ -n "$STOPPED" ]; then
                 echo -e "${YELLOW}Starting all stopped containers...${NC}"
@@ -239,7 +239,7 @@ while true; do
             fi
             pause
             ;;
-        8)
+        9)
             if [ -n "$(docker ps -q)" ]; then
                 echo -e "${YELLOW}Stopping all running containers...${NC}"
                 docker stop $(docker ps -q)
@@ -248,7 +248,7 @@ while true; do
             fi
             pause
             ;;
-        9)
+        10)
             if [ -n "$(docker ps -q)" ]; then
                 echo -e "${YELLOW}Restarting all running containers...${NC}"
                 docker restart $(docker ps -q)
@@ -257,7 +257,7 @@ while true; do
             fi
             pause
             ;;
-        10)
+        11)
             STOPPED=$(docker ps -aq --filter "status=exited")
             if [ -n "$STOPPED" ]; then
                 echo -e "${RED}This will remove all stopped containers.${NC}"
@@ -272,7 +272,7 @@ while true; do
             fi
             pause
             ;;
-        11)
+        12)
             if [ -n "$(docker volume ls -q --filter dangling=true)" ]; then
                 echo -e "${RED}This will remove all unused volumes.${NC}"
                 if confirm; then
@@ -286,7 +286,7 @@ while true; do
             fi
             pause
             ;;
-        12)
+        13)
             if [ -n "$(docker images -q)" ]; then
                 echo -e "${RED}This will remove all unused images.${NC}"
                 if confirm; then
@@ -300,9 +300,9 @@ while true; do
             fi
             pause
             ;;
-        13)
+        14)
             echo -e "${RED}This will remove all stopped containers, unused networks, unused images, and build cache.${NC}"
-            echo -e "${CYAN}Volumes are kept. Use option 11 to remove unused volumes.${NC}"
+            echo -e "${CYAN}Volumes are kept. Use option 12 to remove unused volumes.${NC}"
             if confirm; then
                 docker system prune -af
                 echo -e "${GREEN}Docker system pruned.${NC}"
@@ -311,7 +311,7 @@ while true; do
             fi
             pause
             ;;
-        14)
+        15)
             echo -e "${RED}This will clear all Docker build cache.${NC}"
             if confirm; then
                 docker builder prune -af
@@ -321,7 +321,7 @@ while true; do
             fi
             pause
             ;;
-        15)
+        16)
             if ! command -v sestatus >/dev/null 2>&1 || ! command -v setenforce >/dev/null 2>&1; then
                 echo -e "${RED}SELinux tools not found on this system.${NC}"
                 pause
@@ -352,11 +352,11 @@ while true; do
             fi
             pause
             ;;
-        16)
+        17)
             update_script
             pause
             ;;
-        17)
+        18)
             SCRIPT_PATH=$(realpath "$0")
             SYMLINK="/usr/bin/dhelp"
             if [ -L "$SYMLINK" ] || [ -e "$SYMLINK" ]; then
